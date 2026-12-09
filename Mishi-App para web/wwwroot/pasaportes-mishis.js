@@ -3,7 +3,7 @@
 const API_HISTORIAL = "/api/HistorialMedico";
 const API_PASAPORTES = "/api/pasaportes";
 
-const GATOS_RESPALDO = [
+const GATOS_DETALLE = [
     { id: 1, nombre: "Felipe", raza: "Siamés", fotoUrl: "img/felipe.png", personalidad: "Muy cariñoso, le encanta la compañía humana, es sumamente curioso y le gusta jugar con juguetes interactivos." },
     { id: 2, nombre: "Pelusa", raza: "Angora", fotoUrl: "img/pelusa.png", personalidad: "Tranquila, hogareña, disfruta de las siestas largas bajo el sol y es ideal para departamentos u hogares calmados." },
     { id: 3, nombre: "Garfield", raza: "Angora", fotoUrl: "img/garfield.png", personalidad: "Divertido, comelón, amigable con otros animales y muy relajado ante la presencia de visitas." },
@@ -70,6 +70,10 @@ function configurarEventosUI() {
     });
 }
 
+function normalizarTexto(t) {
+    return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+}
+
 function obtenerFotoGato(gato, indiceFallback = 0) {
     const fotoApi = gato.fotoUrl ?? gato.FotoUrl ?? gato.foto ?? gato.Foto ?? gato.imagenUrl ?? gato.ImagenUrl ?? gato.img ?? "";
     if (fotoApi && String(fotoApi).trim() !== "") {
@@ -77,14 +81,14 @@ function obtenerFotoGato(gato, indiceFallback = 0) {
     }
 
     const id = gato.id ?? gato.Id ?? gato.id_gato;
-    const porId = GATOS_RESPALDO.find(g => String(g.id) === String(id));
+    const porId = GATOS_DETALLE.find(g => String(g.id) === String(id));
     if (porId) return porId.fotoUrl;
 
-    const nombre = String(gato.nombre ?? gato.Nombre ?? "").trim().toLowerCase();
-    const porNombre = GATOS_RESPALDO.find(g => g.nombre.toLowerCase() === nombre);
+    const nombre = normalizarTexto(gato.nombre ?? gato.Nombre ?? "");
+    const porNombre = GATOS_DETALLE.find(g => normalizarTexto(g.nombre) === nombre);
     if (porNombre) return porNombre.fotoUrl;
 
-    return GATOS_RESPALDO[indiceFallback % GATOS_RESPALDO.length].fotoUrl;
+    return GATOS_DETALLE[indiceFallback % GATOS_DETALLE.length].fotoUrl;
 }
 
 async function obtenerGatosDesdeApi() {
@@ -104,16 +108,59 @@ async function obtenerGatosDesdeApi() {
                 return data;
             }
         } catch {
-            // Intenta con la siguiente ruta o respaldo local
+            // Intenta con la siguiente ruta
         }
     }
 
-    return GATOS_RESPALDO;
+    return [];
+}
+
+function construirLista16Mishis(gatosApi) {
+    const usadosApi = new Set();
+
+    return GATOS_DETALLE.map((base, idx) => {
+        const nombreBase = normalizarTexto(base.nombre);
+        const razaBase = normalizarTexto(base.raza);
+
+        // Busca coincidencia por nombre y raza, o solo por nombre sin reutilizar el mismo registro API
+        let matchApi = gatosApi.find((g, i) => {
+            if (usadosApi.has(i)) return false;
+            const nApi = normalizarTexto(g.nombre ?? g.Nombre ?? "");
+            const rApi = normalizarTexto(g.raza ?? g.Raza ?? "");
+            return nApi === nombreBase && (!rApi || rApi === razaBase);
+        });
+
+        if (!matchApi) {
+            matchApi = gatosApi.find((g, i) => {
+                if (usadosApi.has(i)) return false;
+                return normalizarTexto(g.nombre ?? g.Nombre ?? "") === nombreBase;
+            });
+        }
+
+        if (matchApi) {
+            const idxApi = gatosApi.indexOf(matchApi);
+            if (idxApi !== -1) usadosApi.add(idxApi);
+        }
+
+        const idReal = matchApi
+            ? (matchApi.id ?? matchApi.Id ?? matchApi.id_gato ?? base.id)
+            : base.id;
+
+        return {
+            id: idReal,
+            numeroVisible: idx + 1,
+            nombre: (matchApi && (matchApi.nombre ?? matchApi.Nombre)) || base.nombre,
+            raza: (matchApi && (matchApi.raza ?? matchApi.Raza)) || base.raza,
+            fotoUrl: obtenerFotoGato(matchApi || base, idx),
+            personalidad: base.personalidad
+        };
+    });
 }
 
 async function cargarMishis() {
     const sub = document.getElementById("subtituloPasaportes");
-    mishis = await obtenerGatosDesdeApi();
+    const datosApi = await obtenerGatosDesdeApi();
+    mishis = construirLista16Mishis(datosApi);
 
     if (sub) {
         sub.textContent = `Pasaportes disponibles: ${mishis.length} mishis. Toca una tarjeta para ver su historial médico.`;
@@ -122,7 +169,7 @@ async function cargarMishis() {
     renderizarGrid();
 
     if (gatoIdDestino) {
-        const encontrado = mishis.find(g => String(g.id ?? g.Id ?? g.id_gato) === String(gatoIdDestino));
+        const encontrado = mishis.find(g => String(g.id) === String(gatoIdDestino) || String(g.numeroVisible) === String(gatoIdDestino));
         if (encontrado) {
             await abrirPasaporte(encontrado);
         }
@@ -133,15 +180,16 @@ function renderizarGrid() {
     const grid = document.getElementById("grid");
     const vacio = document.getElementById("vacio");
     const contador = document.getElementById("contadorMishis");
-    const texto = (document.getElementById("searchInput")?.value || "").trim().toLowerCase();
+    const texto = normalizarTexto(document.getElementById("searchInput")?.value || "");
 
     const filtrados = mishis.filter(g => {
-        const id = String(g.id ?? g.Id ?? g.id_gato ?? "");
-        const codigo = ("MISHI-" + id.padStart(4, "0")).toLowerCase();
-        const nombre = String(g.nombre ?? g.Nombre ?? "").toLowerCase();
-        const raza = String(g.raza ?? g.Raza ?? "").toLowerCase();
+        const nro = String(g.numeroVisible);
+        const id = String(g.id);
+        const codigo = normalizarTexto("MISHI-" + nro.padStart(4, "0"));
+        const nombre = normalizarTexto(g.nombre);
+        const raza = normalizarTexto(g.raza);
         if (!texto) return true;
-        return nombre.includes(texto) || codigo.includes(texto) || raza.includes(texto) || id === texto;
+        return nombre.includes(texto) || codigo.includes(texto) || raza.includes(texto) || nro === texto || id === texto;
     });
 
     if (contador) {
@@ -152,12 +200,8 @@ function renderizarGrid() {
     vacio.classList.toggle("visible", filtrados.length === 0);
 
     filtrados.forEach((g, idx) => {
-        const id = g.id ?? g.Id ?? g.id_gato ?? (idx + 1);
-        const nombre = g.nombre ?? g.Nombre ?? "Mishi";
-        const raza = g.raza ?? g.Raza ?? "";
-        const codigo = "MISHI-" + String(id).padStart(4, "0");
-        const foto = obtenerFotoGato(g, idx);
-        const esDestacado = gatoIdDestino && String(id) === String(gatoIdDestino);
+        const codigo = "MISHI-" + String(g.numeroVisible).padStart(4, "0");
+        const esDestacado = gatoIdDestino && (String(g.id) === String(gatoIdDestino) || String(g.numeroVisible) === String(gatoIdDestino));
 
         const card = document.createElement("article");
         card.className = "cat-card" + (esDestacado ? " destacado" : "");
@@ -165,34 +209,33 @@ function renderizarGrid() {
 
         card.innerHTML = `
             <div class="cat-image-wrapper">
-                <img src="${foto}" alt="${nombre}" onerror="this.outerHTML='<i class=\\'fa-solid fa-cat sin-foto\\'></i>'">
+                <img src="${g.fotoUrl}" alt="${g.nombre}" onerror="this.outerHTML='<i class=\\'fa-solid fa-cat sin-foto\\'></i>'">
             </div>
-            ${raza ? `<span class="badge"><i class="fa-solid fa-paw"></i> ${raza}</span>` : ""}
+            ${g.raza ? `<span class="badge"><i class="fa-solid fa-paw"></i> ${g.raza}</span>` : ""}
             <div class="cat-info">
-                <h3>${nombre}</h3>
-                <div class="codigo-mishi">${codigo} · #${id}</div>
+                <h3>${g.nombre}</h3>
+                <div class="codigo-mishi">${codigo} · #${g.numeroVisible}</div>
             </div>
             <button type="button" class="card-adopt">
                 <i class="fa-solid fa-id-card"></i> VER PASAPORTE
             </button>
         `;
 
-        card.addEventListener("click", () => abrirPasaporte(g, idx));
+        card.addEventListener("click", () => abrirPasaporte(g));
         grid.appendChild(card);
     });
 }
 
-async function abrirPasaporte(gato, indiceFallback = 0) {
-    const id = gato.id ?? gato.Id ?? gato.id_gato;
-    const nombre = gato.nombre ?? gato.Nombre ?? "Mishi";
-    const codigo = "MISHI-" + String(id).padStart(4, "0");
-    const foto = obtenerFotoGato(gato, indiceFallback);
+async function abrirPasaporte(gato) {
+    const id = gato.id;
+    const nombre = gato.nombre || "Mishi";
+    const codigo = "MISHI-" + String(gato.numeroVisible).padStart(4, "0");
 
     document.getElementById("modalName").textContent = nombre;
     document.getElementById("modalCodigo").innerHTML = `<i class="fa-solid fa-qrcode"></i> ${codigo}`;
 
     const imgBox = document.getElementById("modalImageBox");
-    imgBox.innerHTML = `<img id="modalImg" src="${foto}" alt="${nombre}" onerror="this.outerHTML='<i class=\\'fa-solid fa-cat sin-foto\\'></i>'">`;
+    imgBox.innerHTML = `<img id="modalImg" src="${gato.fotoUrl}" alt="${nombre}" onerror="this.outerHTML='<i class=\\'fa-solid fa-cat sin-foto\\'></i>'">`;
 
     const btnReg = document.getElementById("btnRegistrarEvento");
     if (btnReg) {

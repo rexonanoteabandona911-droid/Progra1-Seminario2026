@@ -486,8 +486,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 prox = '<span class="estado prox"><i class="fa-solid fa-clock"></i> ' + bonita(r.proximaDosis) + '</span>';
                 proxBadge = prox;
             } else {
-                prox = '<span class="suave">' + bonita(r.proximaDosis) + '</span>';
-                proxBadge = '<span class="suave">Próxima: ' + bonita(r.proximaDosis) + '</span>';
+                prox = '<span class="estado prog"><i class="fa-solid fa-calendar-check"></i> ' + bonita(r.proximaDosis) + '</span>';
+                proxBadge = prox;
             }
 
             var tr = document.createElement('tr');
